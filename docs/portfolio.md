@@ -1,8 +1,6 @@
-# Portfolio case study
+# Pli portfolio case study
 
-## RAG Document Assistant
-
-I built a local assistant for asking questions across PDFs. Users organize documents by topic, open separate chats about the same material, and see the source filename and page underneath each answer. The Streamlit app saves topics and conversations so users can return to them later.
+I built Pli, a local workspace for asking questions across PDFs. Users organize documents by topic, open separate chats about the same material, and see the source filename and page underneath each cited answer. The Streamlit app saves topics and conversations so users can return to them later.
 
 ### Engineering decisions
 
@@ -17,12 +15,12 @@ The current version is a single-user app for PDFs with selectable text. The next
 
 **English**
 
-- Built a Python RAG assistant for querying PDFs by topic, with persistent multi-chat history and page-level citations in Streamlit.
+- Built Pli, a Python RAG assistant for querying PDFs by topic, with saved conversations and page-level citations in Streamlit.
 - Implemented page-aware ingestion, semantic retrieval with OpenAI embeddings and Chroma, and content-based deduplication to avoid embedding the same PDF twice within a topic.
 
 **Français**
 
-- Développé un assistant documentaire RAG en Python et Streamlit pour interroger des PDF par thème, conserver plusieurs conversations et citer les pages sources.
+- Développé Pli, un assistant documentaire RAG en Python et Streamlit pour interroger des PDF par thème, conserver plusieurs conversations et citer les pages sources.
 - Conçu un pipeline d’extraction et de recherche sémantique avec OpenAI et Chroma. L’index est partagé entre les conversations d’un même thème et la déduplication évite de recalculer les embeddings d’un PDF déjà importé.
 
 ## 60-second demo outline

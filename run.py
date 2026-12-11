@@ -200,7 +200,7 @@ def chat_command(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="RAG Document Assistant command-line tool"
+        description="Pli PDF assistant"
     )
 
     subparsers = parser.add_subparsers(

@@ -1,4 +1,4 @@
-# Architecture
+# Pli architecture
 
 The web app gives each topic a persistent document index. Chats within that topic share the index and keep their own messages. This lets users ask about the same files from several conversations after closing and reopening the app.
 

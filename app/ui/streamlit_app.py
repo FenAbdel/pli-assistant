@@ -81,7 +81,7 @@ def select_topic(store):
     with st.expander("New topic", expanded=not topics):
         with st.form("create-topic", clear_on_submit=True):
             name = st.text_input("Topic name", max_chars=80).strip()
-            if st.form_submit_button("Create topic"):
+            if st.form_submit_button("Create topic", type="primary"):
                 if not name:
                     st.warning("Enter a topic name.")
                 else:
@@ -103,7 +103,7 @@ def select_chat(store, topic_id):
     selection_key = f"selected-chat-{topic_id}"
     widget_key = f"chat-{topic_id}"
     menu, action = st.columns([3, 2], vertical_alignment="bottom")
-    if action.button("New chat", use_container_width=True):
+    if action.button("New chat", type="primary", use_container_width=True):
         st.session_state[selection_key] = store.create_chat(topic_id)
 
     chats = store.list_chats(topic_id)
@@ -209,7 +209,8 @@ def display_message(message):
             sources = [source for source in sources if source["rank"] in cited_ranks]
             content = content[:footer.start()].rstrip()
 
-    with st.chat_message(message["role"]):
+    avatar = ":material/auto_stories:" if message["role"] == "assistant" else ":material/person:"
+    with st.chat_message(message["role"], avatar=avatar):
         st.markdown(content)
         pages = dict.fromkeys((source["source"], source["page"]) for source in sources)
         for filename, page in pages:
@@ -218,9 +219,10 @@ def display_message(message):
 
 
 def main():
-    st.set_page_config(page_title="Ask your PDFs", page_icon="📄")
+    st.set_page_config(page_title="Pli", page_icon=":material/auto_stories:")
     store = get_topic_store(TOPIC_DATA_DIR)
     with st.sidebar:
+        st.markdown("## :material/auto_stories: Pli")
         selection = select_topic(store)
         if selection:
             topic_id, topic_name = selection
@@ -230,7 +232,7 @@ def main():
 
     if selection is None:
         st.title("Ask your PDFs")
-        st.write("Create a topic to save PDFs and start a chat about them.")
+        st.write("Create a topic, add your PDFs, and ask a question with page references.")
         return
 
     st.title(topic_name)

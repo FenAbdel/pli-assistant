@@ -1,8 +1,10 @@
-# RAG Document Assistant
+# Pli
 
-Create a topic, add PDFs, and ask questions with page-level citations. Start a new chat whenever you want a separate conversation about the same documents.
+**A local workspace for reading and asking about PDFs.**
 
-![Streamlit app showing the Website redesign topic, two saved PDFs, and an answer with page citations](docs/media/app-demo.jpg)
+Keep related PDFs in one topic, start separate conversations, and see the original page beneath each cited answer.
+
+![Pli showing the Website redesign topic, two saved PDFs, and an answer with page citations](docs/media/app-demo.jpg)
 
 *The running app with a fictional project and a sample conversation.*
 
