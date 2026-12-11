@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from app.config import DEFAULT_TOP_K
 from app.indexing.embeddings import OpenAIEmbeddingService
@@ -17,9 +17,11 @@ class DocumentRetriever:
         self,
         embedding_service: Optional[OpenAIEmbeddingService] = None,
         top_k: int = DEFAULT_TOP_K,
+        query_chunks: Optional[Callable[..., List[Dict]]] = None,
     ):
         self.embedding_service = embedding_service or OpenAIEmbeddingService()
         self.top_k = top_k
+        self.query_chunks = query_chunks or query_similar_chunks
 
     def retrieve(
         self,
@@ -38,7 +40,7 @@ class DocumentRetriever:
 
         query_embedding = self.embedding_service.embed_query(cleaned_question)
 
-        retrieved_chunks = query_similar_chunks(
+        retrieved_chunks = self.query_chunks(
             query_embedding=query_embedding,
             top_k=self.top_k,
             source_filter=source_filter,
@@ -74,7 +76,7 @@ class DocumentRetriever:
         for query in clean_queries:
             query_embedding = self.embedding_service.embed_query(query)
 
-            raw_chunks = query_similar_chunks(
+            raw_chunks = self.query_chunks(
                 query_embedding=query_embedding,
                 top_k=top_k_per_query,
                 source_filter=source_filter,

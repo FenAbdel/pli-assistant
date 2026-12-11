@@ -1,150 +1,30 @@
-# Evaluation approach
+# Evaluation
 
-## Objective
+## Offline checks
 
-The goal of evaluation is to verify that the RAG assistant retrieves relevant context and produces grounded answers.
+From the repository root, use the Python environment created in the [README setup](../README.md#run-locally).
 
-For this first professional version, evaluation is intentionally simple and understandable.
-
-## What is evaluated
-
-The project evaluates two main aspects:
-
-1. Retrieval quality
-2. Core logic correctness
-
-## Retrieval evaluation
-
-Retrieval evaluation checks whether the retriever returns chunks from the expected source document.
-
-The evaluation questions are stored in:
-
-```text
-evaluation/evaluation_questions.json
+```powershell
+.\.venv\Scripts\python.exe -m pytest
 ```
 
-Each item contains:
+The tests cover page and chunk metadata, conversation memory, prompt construction, citation formatting, and merging results across queries. The Streamlit integration test uses synthetic PDFs, a temporary SQLite and Chroma workspace, and simulated OpenAI calls.
 
-```json
-{
-  "id": "q1",
-  "question": "What are the main technical skills mentioned?",
-  "source_filter": "document.pdf",
-  "expected_source": "document.pdf",
-  "expected_keywords": ["Python", "SQL", "Power BI"]
-}
+The integration checks include reopening a saved chat, starting a separate conversation on the same index, skipping embeddings for duplicate uploads, isolating topics, and confirming or canceling chat deletion. It also checks that repeated citations to one page appear once.
+
+## Live retrieval smoke test
+
+The [evaluation fixtures](../evaluation/evaluation_questions.json) name the PDF each question expects. Use PDFs you can index, and update the fixture filenames to match. The script searches the CLI index. Place a fixture PDF in `data/raw/` and index it with the [CLI workflow](../README.md#how-it-works). Repeat for other fixture PDFs as needed, making the file to index the first PDF in that folder.
+
+```powershell
+.\.venv\Scripts\python.exe -m evaluation.run_retrieval_eval
+.\.venv\Scripts\python.exe -m evaluation.run_retrieval_eval --multi-query
 ```
 
-The evaluation script is:
+The script calls the answer pipeline, so it can incur OpenAI embedding and generation charges. Multi-query mode also generates alternative search queries.
 
-```text
-evaluation/run_retrieval_eval.py
-```
+## Reading the score
 
-Run it with:
+A question passes when its expected filename appears among the retrieved sources. The bundled examples all filter to the same expected PDF, so an unrelated passage from that file can pass. The fixture field `expected_keywords` is currently informational. The report measures source presence and leaves passage relevance, ranking, answer accuracy, and citation correctness unscored.
 
-```bash
-python -m evaluation.run_retrieval_eval
-```
-
-Run it with multi-query retrieval:
-
-```bash
-python -m evaluation.run_retrieval_eval --multi-query
-```
-
-## Current retrieval metric
-
-The current metric is simple:
-
-```text
-Did the expected source appear in the retrieved sources?
-```
-
-This produces a score:
-
-```text
-passed questions / total questions
-```
-
-Example:
-
-```text
-Total questions: 3
-Passed: 3
-Score: 100%
-```
-
-## Why this is useful
-
-This evaluation helps detect whether retrieval breaks after changes to:
-
-- chunk size
-- chunk overlap
-- embedding model
-- retrieval logic
-- multi-query retrieval
-- source filtering
-
-## Unit tests
-
-Unit tests are placed in:
-
-```text
-tests/
-```
-
-They test core logic without calling OpenAI.
-
-Tested areas include:
-
-- document ID generation
-- memory formatting and trimming
-- retrieval query construction
-- source formatting
-- prompt construction
-- result deduplication
-
-Run tests with:
-
-```bash
-pytest
-```
-
-## Cost control
-
-The unit tests are free because they do not call external APIs.
-
-The retrieval evaluation script may call the OpenAI API because it uses the real RAG pipeline.
-
-Recommended usage:
-
-- run `pytest` often
-- run retrieval evaluation only after retrieval-related changes
-- avoid re-indexing unless documents, chunking, or embedding model change
-
-## Limitations of current evaluation
-
-The current evaluation is a baseline.
-
-It does not yet fully measure:
-
-- answer factuality
-- hallucination rate
-- citation correctness
-- semantic relevance of each chunk
-- answer completeness
-- ranking quality beyond expected source presence
-
-## Future evaluation improvements
-
-Possible improvements:
-
-- expected page evaluation
-- expected chunk evaluation
-- keyword coverage score
-- manual answer quality checklist
-- LLM-as-judge evaluation
-- retrieval precision and recall
-- comparison between single-query and multi-query retrieval
-- evaluation dashboard
+For a stronger evaluation, collect questions across several PDFs and annotate their expected pages. Run the searches without a filename filter and report page recall at a fixed retrieval depth. Score answer and citation accuracy separately on a small set reviewed by hand.

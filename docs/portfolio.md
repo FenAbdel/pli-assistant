@@ -1,93 +1,35 @@
-# Portfolio notes
+# Portfolio case study
 
-## CV-ready project description in French
+## RAG Document Assistant
 
-Assistant documentaire RAG permettant de répondre à des questions sur des documents PDF uploadés. Le projet intègre l'extraction de texte, le découpage en chunks, la génération d'embeddings, le stockage vectoriel avec Chroma, la récupération de contexte, la génération de réponses sourcées, la mémoire conversationnelle et une interface Streamlit.
+I built a local assistant for asking questions across PDFs. Users organize documents by topic, open separate chats about the same material, and see the source filename and page underneath each answer. The Streamlit app saves topics and conversations so users can return to them later.
 
-## Short CV bullet version in French
+### Engineering decisions
 
-- Développement d'un assistant documentaire RAG en Python permettant de questionner des PDF avec réponses contextualisées et sources.
-- Mise en place d'un pipeline d'ingestion : extraction PDF, chunking, embeddings OpenAI, stockage vectoriel Chroma et récupération sémantique.
-- Ajout de citations, mémoire conversationnelle, filtrage par document, multi-query retrieval optionnel, interface Streamlit, tests unitaires et évaluation de la qualité de récupération.
+- **One index per topic.** All chats in a topic use the same persistent Chroma collection. Starting a conversation uses the existing index, and identical uploads within a topic skip embedding.
+- **Page metadata throughout the pipeline.** Each retrieved passage carries its original filename and page number. The chat uses that metadata to display citations and merges duplicates from the same page.
+- **Local persistence and controlled API use.** SQLite stores messages and citations. Files and vectors are saved on disk. A typical web question runs one retrieval query and passes selected passages with recent chat context to the model.
+- **Testable boundaries.** The Streamlit integration test uses temporary storage and simulated OpenAI calls to check persistence, topic isolation, and chat management. The CLI provides a separate workflow for inspecting retrieved context.
 
-## LinkedIn / GitHub project description
+The current version is a single-user app for PDFs with selectable text. The next evaluation milestone is to test how often retrieval finds the right page across competing documents.
 
-I built a local RAG Document Assistant that allows users to upload PDF documents and ask questions about their content.
+## Résumé copy
 
-The project includes a complete RAG pipeline: PDF ingestion, page-level text extraction, chunking with metadata, OpenAI embeddings, Chroma vector storage, semantic retrieval, grounded answer generation, citations, conversation memory, optional multi-query retrieval, CLI commands, Streamlit interface, unit tests, and a simple retrieval evaluation framework.
+**English**
 
-The goal of this project was to build a professional first version of a document-based RAG assistant while focusing on clean architecture, traceability, retrieval quality, and cost-conscious design.
+- Built a Python RAG assistant for querying PDFs by topic, with persistent multi-chat history and page-level citations in Streamlit.
+- Implemented page-aware ingestion, semantic retrieval with OpenAI embeddings and Chroma, and content-based deduplication to avoid embedding the same PDF twice within a topic.
 
-## Skills demonstrated
+**Français**
 
-### RAG and LLM engineering
+- Développé un assistant documentaire RAG en Python et Streamlit pour interroger des PDF par thème, conserver plusieurs conversations et citer les pages sources.
+- Conçu un pipeline d’extraction et de recherche sémantique avec OpenAI et Chroma. L’index est partagé entre les conversations d’un même thème et la déduplication évite de recalculer les embeddings d’un PDF déjà importé.
 
-- Retrieval-Augmented Generation
-- prompt construction
-- grounded answer generation
-- source citation strategy
-- conversation memory
-- multi-query retrieval
-- retrieval debugging
+## 60-second demo outline
 
-### Data and document processing
-
-- PDF text extraction
-- chunking strategy
-- metadata preservation
-- document hashing
-- document indexing
-- vector store management
-
-### Vector search
-
-- embeddings
-- Chroma vector database
-- semantic search
-- source filtering
-- result deduplication
-
-### Software engineering
-
-- modular Python architecture
-- service separation
-- pipeline design
-- configuration management
-- CLI interface
-- Streamlit interface
-- unit testing
-- project documentation
-
-### Evaluation
-
-- retrieval evaluation dataset
-- retrieval quality checks
-- testable core logic
-- cost-conscious evaluation strategy
-
-## Honest positioning
-
-This project is a strong junior-level RAG project.
-
-It does not claim production-grade deployment or enterprise-level scale.
-
-Its value is in demonstrating a complete and understandable RAG architecture with clean engineering decisions, citations, memory, optional retrieval improvement, tests, and documentation.
-
-## Improvement roadmap
-
-Possible next improvements:
-
-1. Add DOCX, TXT, and Markdown support
-2. Add OCR for scanned PDFs
-3. Add hybrid search with keyword + vector retrieval
-4. Add reranking for better precision
-5. Add FastAPI backend
-6. Add Docker support
-7. Add authentication
-8. Add cloud deployment
-9. Add local embedding model option
-10. Add monitoring and logging
-11. Add answer quality evaluation
-12. Add evaluation dashboard
-13. Add persistent document metadata database
-14. Add user-level document collections
+| Time | Show | Say |
+| --- | --- | --- |
+| 0–12 s | Create or open the **Website redesign** topic and show the two sample PDFs. | “I can keep the documents for one project together and ask questions about them.” |
+| 12–32 s | Ask when the pilot review is and what to bring. Point to the PDF and page captions. | “The answer cites the brief for the date and the checklist for what to bring.” |
+| 32–47 s | Open a second chat and ask what's in scope. | “A new chat has its own conversation and uses the PDFs I already uploaded.” |
+| 47–60 s | Switch back to the first chat and show the saved answer. | “The topic, its PDFs, and both conversations are saved locally.” |

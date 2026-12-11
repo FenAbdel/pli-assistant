@@ -1,7 +1,13 @@
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
-from app.ingestion.document_loader import load_pdf_pages
+from chromadb.api.models.Collection import Collection
+
+from app.ingestion.document_loader import (
+    UnreadablePDFError,
+    load_pdf_pages,
+    load_uploaded_pdf_pages,
+)
 from app.indexing.chunker import chunk_pages
 from app.indexing.embeddings import OpenAIEmbeddingService
 from app.indexing.vector_store import (
@@ -42,8 +48,7 @@ class DocumentIndexingPipeline:
         pages = load_pdf_pages(file_path)
         chunks = chunk_pages(pages)
 
-        chunk_texts = [chunk["content"] for chunk in chunks]
-        embeddings = self.embedding_service.embed_texts(chunk_texts)
+        embeddings = self._embed_chunks(chunks)
 
         stored_count = upsert_chunks(
             chunks=chunks,
@@ -70,3 +75,18 @@ class DocumentIndexingPipeline:
             "chunks_stored": stored_count,
             "total_chunks_in_vector_store": total_count,
         }
+
+    def index_upload(
+        self, content: bytes, source: str, document_id: str, collection: Collection
+    ) -> None:
+        """Index an uploaded PDF in the supplied collection."""
+        pages = load_uploaded_pdf_pages(content, source, document_id)
+        chunks = chunk_pages(pages)
+        if not chunks:
+            raise UnreadablePDFError("This PDF has no readable text.")
+
+        embeddings = self._embed_chunks(chunks)
+        upsert_chunks(chunks, embeddings, collection=collection)
+
+    def _embed_chunks(self, chunks: List[Dict]) -> List[List[float]]:
+        return self.embedding_service.embed_texts([chunk["content"] for chunk in chunks])

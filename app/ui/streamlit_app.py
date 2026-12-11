@@ -1,6 +1,10 @@
-from pathlib import Path
+import logging
+import re
+import sqlite3
 import sys
-from typing import Dict, List, Optional
+from collections import Counter
+from functools import partial
+from pathlib import Path
 
 import streamlit as st
 
@@ -9,409 +13,276 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.config import (
-    CHUNK_OVERLAP,
-    CHUNK_SIZE,
-    DEFAULT_TOP_K,
-    EMBEDDING_MODEL,
-    GENERATION_MODEL,
-    RAW_DATA_DIR,
-)
-from app.indexing.vector_store import (
-    delete_chunks_by_source,
-    get_vector_store_count,
-    list_indexed_documents,
-)
-from app.memory.conversation_memory import append_turn
+from app.config import TOPIC_DATA_DIR
+from app.indexing.embeddings import OpenAIEmbeddingService
+from app.indexing.vector_store import query_similar_chunks
+from app.ingestion.document_loader import UnreadablePDFError
 from app.pipelines.indexing_pipeline import DocumentIndexingPipeline
 from app.pipelines.rag_pipeline import RAGPipeline
+from app.retrieval.retriever import DocumentRetriever
+from app.topic_store import TopicStore
 
 
-st.set_page_config(
-    page_title="RAG Document Assistant",
-    page_icon="📄",
-    layout="wide",
+logger = logging.getLogger(__name__)
+
+SOURCE_REFERENCE = r"\[Source (\d+)\]"
+SOURCE_FOOTER = re.compile(
+    rf"(?:\A|\n)[ \t]*\*{{0,2}}Sources\*{{0,2}}:\*{{0,2}}[ \t]*"
+    rf"(?P<references>{SOURCE_REFERENCE}(?:[ \t]*,[ \t]*{SOURCE_REFERENCE})*)\.?\s*\Z",
+    re.IGNORECASE,
 )
 
 
-def save_uploaded_file(uploaded_file) -> Path:
-    """
-    Save an uploaded PDF into the local raw data folder.
-    """
-    RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    safe_filename = Path(uploaded_file.name).name
-    file_path = RAW_DATA_DIR / safe_filename
-
-    with open(file_path, "wb") as output_file:
-        output_file.write(uploaded_file.getbuffer())
-
-    return file_path
+@st.cache_resource
+def get_topic_store(directory: Path) -> TopicStore:
+    return TopicStore(directory)
 
 
 @st.cache_resource
-def get_indexing_pipeline() -> DocumentIndexingPipeline:
-    """
-    Cache indexing services across Streamlit reruns.
-    """
-    return DocumentIndexingPipeline()
+def get_embedding_service() -> OpenAIEmbeddingService:
+    return OpenAIEmbeddingService()
 
 
-@st.cache_resource
-def get_rag_pipeline() -> RAGPipeline:
-    """
-    Cache RAG services across Streamlit reruns.
-    """
-    return RAGPipeline()
+def index_topic_pdf(content, filename, document_id, collection):
+    pipeline = DocumentIndexingPipeline(get_embedding_service())
+    pipeline.index_upload(content, filename, document_id, collection)
 
 
-def get_source_options() -> List[str]:
-    """
-    Return indexed source filenames for UI selection.
-    """
-    documents = list_indexed_documents()
-    return [document["source"] for document in documents]
+def index_uploads(store, topic_id, uploads):
+    attempts_by_topic = st.session_state.setdefault("upload_attempts", {})
+    attempts = attempts_by_topic.setdefault(topic_id, {})
+    for upload_id in attempts.keys() - {upload.file_id for upload in uploads}:
+        del attempts[upload_id]
+    for upload in uploads:
+        upload_id = upload.file_id
+        if upload_id not in attempts:
+            status = st.empty()
+            status.text(f"{upload.name} · Reading…")
+            try:
+                added = store.add_document(
+                    topic_id, upload.name, upload.getvalue(), index_topic_pdf
+                )
+            except UnreadablePDFError as error:
+                attempts[upload_id] = str(error)
+            except Exception:
+                logger.exception("Could not index an uploaded PDF")
+                attempts[upload_id] = (
+                    "Couldn’t prepare this PDF. Remove it and upload it again to retry."
+                )
+            else:
+                attempts[upload_id] = None if added else "Already in this topic."
+            status.empty()
+        if message := attempts[upload_id]:
+            st.text(f"{upload.name} · {message}")
 
 
-def display_indexing_stats(stats: Dict) -> None:
-    """
-    Display document indexing statistics in the UI.
-    """
-    st.success("Document indexed successfully.")
+def select_topic(store):
+    topics = store.list_topics()
+    with st.expander("New topic", expanded=not topics):
+        with st.form("create-topic", clear_on_submit=True):
+            name = st.text_input("Topic name", max_chars=80).strip()
+            if st.form_submit_button("Create topic"):
+                if not name:
+                    st.warning("Enter a topic name.")
+                else:
+                    try:
+                        st.session_state["active_topic"] = store.create_topic(name)
+                    except sqlite3.IntegrityError:
+                        st.warning("That topic name is already in use.")
+                    topics = store.list_topics()
 
-    st.caption("Document ID: {}".format(stats["document_id"]))
-    st.caption("Content hash: {}".format(stats["content_hash"]))
+    if not topics:
+        return None
 
-    col1, col2, col3, col4 = st.columns(4)
+    names = {topic["id"]: topic["name"] for topic in topics}
+    topic_id = st.selectbox("Topic", list(names), format_func=names.get, key="active_topic")
+    return topic_id, names[topic_id]
 
-    col1.metric("Deleted old chunks", stats["deleted_existing_chunks"])
-    col2.metric("Pages", stats["pages_extracted"])
-    col3.metric("Chunks", stats["chunks_created"])
-    col4.metric("Stored chunks", stats["chunks_stored"])
 
-    st.caption(
-        "Total chunks in vector store: "
-        "{}".format(stats["total_chunks_in_vector_store"])
+def select_chat(store, topic_id):
+    selection_key = f"selected-chat-{topic_id}"
+    widget_key = f"chat-{topic_id}"
+    menu, action = st.columns([3, 2], vertical_alignment="bottom")
+    if action.button("New chat", use_container_width=True):
+        st.session_state[selection_key] = store.create_chat(topic_id)
+
+    chats = store.list_chats(topic_id)
+    if not chats:
+        st.session_state.pop("chat_pending_deletion", None)
+        return None
+
+    titles = {}
+    for chat in chats:
+        title = " ".join((chat["first_question"] or chat["title"]).split())
+        titles[chat["id"]] = f"{title[:39].rstrip()}…" if len(title) > 40 else title
+
+    title_counts = Counter(titles.values())
+    for chat in chats:
+        chat_id = chat["id"]
+        if title_counts[titles[chat_id]] > 1:
+            titles[chat_id] = f"{titles[chat_id]} · {chat['title']}"
+
+    def remember_selection():
+        st.session_state[selection_key] = st.session_state[widget_key]
+
+    selected_id = st.session_state.get(selection_key)
+    st.session_state[widget_key] = selected_id if selected_id in titles else chats[0]["id"]
+    chat_id = menu.selectbox(
+        "Chat",
+        list(titles),
+        index=None,
+        format_func=titles.get,
+        key=widget_key,
+        on_change=remember_selection,
     )
+    confirm_delete_chat(store, topic_id, chat_id)
+    return chat_id, titles[chat_id]
 
 
-def display_sources(sources: List[Dict]) -> None:
-    """
-    Display sources as clean source cards.
-    """
-    if not sources:
-        st.info("No sources available.")
+def confirm_delete_chat(store, topic_id, chat_id):
+    pending_key = "chat_pending_deletion"
+    if st.button("Delete chat", key="delete-chat"):
+        st.session_state[pending_key] = chat_id
+    elif st.session_state.get(pending_key) != chat_id:
+        st.session_state.pop(pending_key, None)
         return
 
-    for source in sources:
-        distance = source.get("distance")
+    with st.container(border=True):
+        st.write("Delete this chat and all its messages?")
+        cancel, confirm = st.columns([1, 2])
+        if cancel.button("Cancel", key="cancel-chat-deletion"):
+            del st.session_state[pending_key]
+            st.rerun()
+        if confirm.button("Delete permanently", key="confirm-chat-deletion", type="primary"):
+            try:
+                store.delete_chat(topic_id, chat_id)
+            except sqlite3.Error:
+                logger.exception("Could not delete a chat")
+                st.error("Couldn’t delete this chat. Please try again.")
+                return
+            del st.session_state[pending_key]
+            st.rerun()
 
-        if isinstance(distance, float):
-            distance_text = "{:.4f}".format(distance)
-        else:
-            distance_text = str(distance)
 
-        with st.container(border=True):
-            st.markdown("**{}**".format(source.get("label")))
-            st.write("Document:", source.get("source"))
-            st.write("Page:", source.get("page"))
-            st.caption("Chunk ID: {}".format(source.get("chunk_id")))
-            st.caption("Distance: {}".format(distance_text))
+def show_documents(store, topic_id):
+    revision_key = f"upload-revision-{topic_id}"
+    revision = st.session_state.get(revision_key, 0)
+    uploads = st.file_uploader(
+        "Upload PDFs", type=["pdf"], accept_multiple_files=True,
+        key=f"upload-{topic_id}-{revision}",
+    )
+    index_uploads(store, topic_id, uploads)
+    documents = store.list_documents(topic_id)
+    if not documents:
+        st.caption("Saved PDFs (0)")
+        return documents
+
+    with st.expander(f"Saved PDFs ({len(documents)})"):
+        for document in documents:
+            filename, action = st.columns([3, 2], vertical_alignment="center")
+            filename.text(document["name"])
+            if action.button("Remove", key=f"remove-{topic_id}-{document['id']}"):
+                try:
+                    store.remove_document(topic_id, document["id"])
+                except Exception:
+                    logger.exception("Could not finish removing a PDF")
+                    st.error("Couldn’t finish removing this PDF from local storage.")
+                    return store.list_documents(topic_id)
+                st.session_state[revision_key] = revision + 1
+                st.rerun()
+    return documents
 
 
-def display_retrieved_context(retrieved_chunks: List[Dict]) -> None:
-    """
-    Display retrieved chunks for retrieval debugging.
-    """
-    if not retrieved_chunks:
-        st.info("No retrieved context available.")
+def display_message(message):
+    content = message["content"]
+    sources = message.get("sources", [])
+
+    if message["role"] == "assistant":
+        footer = SOURCE_FOOTER.search(content)
+        if footer:
+            cited_ranks = {
+                int(rank)
+                for rank in re.findall(
+                    SOURCE_REFERENCE, footer["references"], flags=re.IGNORECASE
+                )
+            }
+            sources = [source for source in sources if source["rank"] in cited_ranks]
+            content = content[:footer.start()].rstrip()
+
+    with st.chat_message(message["role"]):
+        st.markdown(content)
+        pages = dict.fromkeys((source["source"], source["page"]) for source in sources)
+        for filename, page in pages:
+            filename = re.sub(r"([\\`*_\[\]<>])", r"\\\1", filename)
+            st.caption(f"📄 {filename} · Page {page}")
+
+
+def main():
+    st.set_page_config(page_title="Ask your PDFs", page_icon="📄")
+    store = get_topic_store(TOPIC_DATA_DIR)
+    with st.sidebar:
+        selection = select_topic(store)
+        if selection:
+            topic_id, topic_name = selection
+            chat = select_chat(store, topic_id)
+            st.divider()
+            documents = show_documents(store, topic_id)
+
+    if selection is None:
+        st.title("Ask your PDFs")
+        st.write("Create a topic to save PDFs and start a chat about them.")
         return
 
-    for chunk in retrieved_chunks:
-        distance = chunk.get("distance")
+    st.title(topic_name)
+    if chat is None:
+        st.write("Select **New chat** to start a conversation in this topic.")
+        return
 
-        if isinstance(distance, float):
-            distance_text = "{:.4f}".format(distance)
-        else:
-            distance_text = str(distance)
+    chat_id, chat_title = chat
+    st.caption(chat_title)
+    messages = store.load_messages(chat_id)
+    for message in messages:
+        display_message(message)
 
-        title = "Result {rank} — {source}, page {page}, distance {distance}".format(
-            rank=chunk.get("rank"),
-            source=chunk.get("source"),
-            page=chunk.get("page"),
-            distance=distance_text,
-        )
+    question = st.chat_input(
+        "Ask a question about this topic" if documents else "Upload a PDF to start",
+        disabled=not documents,
+    )
+    if not question or not documents or not question.strip():
+        return
 
-        with st.expander(title):
-            st.caption("Chunk ID: {}".format(chunk.get("chunk_id")))
-
-            retrieval_query = chunk.get("retrieval_query")
-            if retrieval_query:
-                st.caption("Retrieved by query: {}".format(retrieval_query))
-
-            st.write(chunk.get("content"))
-
-
-def display_indexed_documents() -> None:
-    """
-    Display indexed documents and allow deletion.
-    """
-    st.header("Indexed documents")
+    user_message = {"role": "user", "content": question.strip()}
+    display_message(user_message)
 
     try:
-        indexed_documents = list_indexed_documents()
-
-        if not indexed_documents:
-            st.caption("No indexed documents yet.")
-            return
-
-        for document in indexed_documents:
-            with st.expander(document["source"]):
-                st.write("Chunks:", document["chunk_count"])
-                st.write("Pages:", document["page_count"])
-
-                document_ids = document.get("document_ids", [])
-                content_hashes = document.get("content_hashes", [])
-
-                if document_ids:
-                    st.caption("Document ID: {}".format(document_ids[0]))
-
-                if content_hashes:
-                    st.caption("Content hash: {}".format(content_hashes[0]))
-
-        document_to_delete = st.selectbox(
-            "Delete indexed document",
-            options=[""] + [
-                document["source"]
-                for document in indexed_documents
-            ],
-        )
-
-        if st.button("Delete selected document", use_container_width=True):
-            if not document_to_delete:
-                st.warning("Please select a document to delete.")
-            else:
-                deleted_count = delete_chunks_by_source(document_to_delete)
-                st.success(
-                    "Deleted {} chunks from {}.".format(
-                        deleted_count,
-                        document_to_delete,
-                    )
-                )
-                st.rerun()
-
-    except Exception as error:
-        st.warning("Could not load indexed documents.")
-        st.caption(str(error))
-
-
-def display_project_settings() -> None:
-    """
-    Display current important configuration values.
-    """
-    with st.expander("Current configuration", expanded=False):
-        st.write("Embedding model:", EMBEDDING_MODEL)
-        st.write("Generation model:", GENERATION_MODEL)
-        st.write("Chunk size:", CHUNK_SIZE)
-        st.write("Chunk overlap:", CHUNK_OVERLAP)
-        st.write("Default top_k:", DEFAULT_TOP_K)
-
-
-def initialize_session_state() -> None:
-    """
-    Initialize Streamlit session state variables.
-    """
-    if "chat_history" not in st.session_state:
-        st.session_state["chat_history"] = []
-
-    if "last_result" not in st.session_state:
-        st.session_state["last_result"] = None
-
-
-def render_chat_history() -> None:
-    """
-    Render previous user and assistant messages.
-    """
-    if not st.session_state["chat_history"]:
-        st.info("Ask a question to start the conversation.")
+        with st.spinner("Looking through your PDFs…"):
+            embeddings = get_embedding_service()
+            retriever = DocumentRetriever(
+                embedding_service=embeddings,
+                query_chunks=partial(
+                    query_similar_chunks,
+                    collection=store.collection(topic_id),
+                    document_ids=[document["id"] for document in documents],
+                ),
+            )
+            result = RAGPipeline(
+                embedding_service=embeddings, retriever=retriever
+            ).answer_question(question=user_message["content"], chat_history=messages)
+        store.save_turn(chat_id, user_message["content"], result["answer"], result["sources"])
+    except Exception:
+        logger.exception("Could not answer a question about the uploaded PDFs")
+        st.error("Couldn’t answer that question. Please try again.")
         return
 
-    for message in st.session_state["chat_history"]:
-        role = message.get("role")
-        content = message.get("content")
+    if not messages:
+        st.rerun()
 
-        if role == "user":
-            with st.chat_message("user"):
-                st.write(content)
-
-        elif role == "assistant":
-            with st.chat_message("assistant"):
-                st.write(content)
-
-
-def main() -> None:
-    initialize_session_state()
-
-    st.title("📄 RAG Document Assistant")
-    st.caption(
-        "Upload PDFs, index them into a local vector store, "
-        "and ask grounded questions with citations."
-    )
-
-    with st.sidebar:
-        st.header("Document indexing")
-
-        uploaded_file = st.file_uploader(
-            "Upload a PDF document",
-            type=["pdf"],
-        )
-
-        if st.button("Index document", use_container_width=True):
-            if uploaded_file is None:
-                st.warning("Please upload a PDF file first.")
-            else:
-                with st.spinner("Indexing document..."):
-                    file_path = save_uploaded_file(uploaded_file)
-                    indexing_pipeline = get_indexing_pipeline()
-                    stats = indexing_pipeline.index_pdf(file_path)
-
-                st.session_state["last_indexed_document"] = stats["document"]
-                display_indexing_stats(stats)
-
-        st.divider()
-
-        try:
-            vector_store_count = get_vector_store_count()
-            st.metric("Chunks in vector store", vector_store_count)
-        except Exception as error:
-            st.warning("Vector store is not available yet.")
-            st.caption(str(error))
-
-        if "last_indexed_document" in st.session_state:
-            st.caption(
-                "Last indexed document: {}".format(
-                    st.session_state["last_indexed_document"]
-                )
-            )
-
-        st.divider()
-        display_indexed_documents()
-
-        st.divider()
-        display_project_settings()
-
-    source_options = get_source_options()
-
-    if not source_options:
-        st.warning(
-            "No indexed documents found. Upload and index a PDF before asking questions."
-        )
-
-    col1, col2 = st.columns([2, 1])
-
-    with col1:
-        retrieval_scope = st.selectbox(
-            "Retrieval scope",
-            options=["All indexed documents"] + source_options,
-        )
-
-    with col2:
-        use_multi_query = st.checkbox(
-            "Multi-query retrieval",
-            value=False,
-            help=(
-                "Generates alternative search queries. "
-                "Useful for vague questions, but costs more API calls."
-            ),
-        )
-
-    source_filter: Optional[str] = None
-
-    if retrieval_scope != "All indexed documents":
-        source_filter = retrieval_scope
-
-    show_context = st.checkbox(
-        "Show retrieved context",
-        value=False,
-        help="Useful for debugging retrieval quality.",
-    )
-
-    st.subheader("Conversation")
-
-    render_chat_history()
-
-    question = st.chat_input("Ask a question about the indexed documents")
-
-    if question:
-        if not source_options:
-            st.warning("Please index at least one document first.")
-            return
-
-        with st.chat_message("user"):
-            st.write(question)
-
-        with st.spinner("Retrieving context and generating answer..."):
-            rag_pipeline = get_rag_pipeline()
-            result = rag_pipeline.answer_question(
-                question=question,
-                source_filter=source_filter,
-                chat_history=st.session_state["chat_history"],
-                use_multi_query=use_multi_query,
-            )
-
-        with st.chat_message("assistant"):
-            st.write(result["answer"])
-
-        st.session_state["chat_history"] = append_turn(
-            chat_history=st.session_state["chat_history"],
-            question=question,
-            answer=result["answer"],
-        )
-
-        st.session_state["last_result"] = result
-
-    last_result = st.session_state.get("last_result")
-
-    if last_result:
-        st.divider()
-
-        st.subheader("Sources")
-        display_sources(last_result["sources"])
-
-        with st.expander("Retrieval details", expanded=False):
-            st.write("Retrieval mode:", last_result.get("retrieval_mode"))
-
-            retrieval_queries = last_result.get("retrieval_queries", [])
-
-            if retrieval_queries:
-                st.write("Retrieval queries:")
-
-                for index, retrieval_query in enumerate(
-                    retrieval_queries,
-                    start=1,
-                ):
-                    st.markdown("{}. {}".format(index, retrieval_query))
-
-        if show_context:
-            st.subheader("Retrieved context")
-            display_retrieved_context(last_result["retrieved_chunks"])
-
-    with st.expander("Conversation memory", expanded=False):
-        if not st.session_state["chat_history"]:
-            st.caption("No conversation memory yet.")
-        else:
-            for message in st.session_state["chat_history"]:
-                st.markdown(
-                    "**{}:** {}".format(
-                        message["role"].capitalize(),
-                        message["content"],
-                    )
-                )
-
-        if st.button("Clear conversation memory"):
-            st.session_state["chat_history"] = []
-            st.session_state["last_result"] = None
-            st.rerun()
+    assistant_message = {
+        "role": "assistant",
+        "content": result["answer"],
+        "sources": result["sources"],
+    }
+    display_message(assistant_message)
 
 
 if __name__ == "__main__":

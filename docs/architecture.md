@@ -1,212 +1,56 @@
-# Technical architecture
+# Architecture
 
-## Overview
+The web app gives each topic a persistent document index. Chats within that topic share the index and keep their own messages. This lets users ask about the same files from several conversations after closing and reopening the app.
 
-The RAG Document Assistant is built around two separate workflows:
+## From PDF to cited answer
 
-1. Document indexing
-2. Question answering
-
-This separation is important because documents should be indexed once and then queried many times.
-
-## Indexing workflow
-
-```text
-PDF file
-   |
-   v
-PDF loader
-   |
-   v
-page-level text extraction
-   |
-   v
-chunking
-   |
-   v
-embedding generation
-   |
-   v
-Chroma vector store
+```mermaid
+flowchart TD
+    PDF[Upload PDF] --> Extract[Extract text by page]
+    Extract --> Chunk[Split into chunks]
+    Chunk --> Embed[Embed chunks]
+    Embed --> Index[(Topic index in Chroma)]
+    Question[Ask in a chat] --> Query[Embed retrieval query]
+    Query --> Search[Search the topic's saved PDFs]
+    Index --> Search
+    Search --> Prompt[Build prompt with selected passages]
+    History[Recent messages from this chat] --> Prompt
+    Prompt --> Answer[Generate answer with page references]
+    Answer --> Save[(Save messages and citations in SQLite)]
 ```
 
-### Main components
+### Indexing
 
-| Component | File | Responsibility |
-| --- | --- | --- |
-| Document loader | `app/ingestion/document_loader.py` | Extract text page by page from PDFs |
-| Chunker | `app/indexing/chunker.py` | Split pages into smaller chunks |
-| Embedding service | `app/indexing/embeddings.py` | Convert text chunks into embeddings |
-| Vector store | `app/indexing/vector_store.py` | Store and query chunks in Chroma |
-| Indexing pipeline | `app/pipelines/indexing_pipeline.py` | Orchestrate the full indexing process |
+1. The topic store hashes the original file bytes with SHA-256. An identical upload within the same topic reuses the saved document record.
+2. PyMuPDF preserves page numbers during text extraction. The chunker attaches the document ID, filename, page number, and chunk ID to every passage.
+3. The indexing pipeline batches embedding requests and writes to the topic's Chroma collection. The topic store also saves the original PDF and its SQLite record.
+4. Retrieval filters against the topic's saved document IDs. Removing a PDF removes it from future searches. The citations saved with earlier messages remain part of the chat history.
 
-## Query workflow
+### Answering
 
-```text
-User question
-   |
-   v
-optional conversation memory
-   |
-   v
-retrieval query
-   |
-   v
-vector search
-   |
-   v
-retrieved chunks
-   |
-   v
-prompt construction
-   |
-   v
-LLM answer generation
-   |
-   v
-answer with sources
-```
+1. The pipeline builds a single retrieval query from the question and recent messages in the selected chat.
+2. Chroma returns the closest passages in the current topic. The prompt asks the model to base factual claims on those passages and reference their source labels.
+3. The web app maps citation labels back to filenames and page numbers and shows repeated references to the same page once. It saves the conversation and source metadata so the answer can be reopened later.
 
-### Main components
+## Storage
 
-| Component | File | Responsibility |
-| --- | --- | --- |
-| Retriever | `app/retrieval/retriever.py` | Retrieve relevant chunks |
-| Query expander | `app/retrieval/query_expander.py` | Generate alternative queries when multi-query is enabled |
-| Prompt builder | `app/generation/prompt_builder.py` | Build grounded RAG prompts |
-| Answer generator | `app/generation/answer_generator.py` | Call the LLM and return the answer |
-| Citation formatter | `app/generation/citation_formatter.py` | Build clean source display |
-| Conversation memory | `app/memory/conversation_memory.py` | Keep short chat history |
-| RAG pipeline | `app/pipelines/rag_pipeline.py` | Orchestrate retrieval and generation |
+| Location | Contents |
+| --- | --- |
+| `data/topics/topics.sqlite3` | Topic names, document records, chats, messages, and citation metadata |
+| `data/topics/pdfs/` | Original PDFs, organized by topic ID and saved by content hash |
+| `data/topics/index/` | Persistent Chroma database with a collection per topic |
+| `data/vector_store/` | Persistent index used by the CLI and live retrieval evaluation |
 
-## Metadata strategy
+The app reads saved history locally. OpenAI receives extracted text for embeddings and selected passages with recent chat context for answer generation. The web interface uses single-query retrieval. The CLI also offers multi-query retrieval, which makes an extra rewrite call and embeds the additional queries.
 
-Each chunk stores metadata:
+## Code map
 
-```python
-{
-    "document_id": "...",
-    "source": "document.pdf",
-    "page": 1,
-    "content_hash": "...",
-    "chunk_id": "..."
-}
-```
+| Area | Entry point |
+| --- | --- |
+| Streamlit navigation, file upload, and chat | [`app/ui/streamlit_app.py`](../app/ui/streamlit_app.py) |
+| Topic, document, and chat storage | [`app/topic_store.py`](../app/topic_store.py) |
+| PDF extraction and indexing | [`app/pipelines/indexing_pipeline.py`](../app/pipelines/indexing_pipeline.py) |
+| Retrieval and answer orchestration | [`app/pipelines/rag_pipeline.py`](../app/pipelines/rag_pipeline.py) |
+| Command-line interface | [`run.py`](../run.py) |
 
-This metadata is essential for:
-
-- citations
-- source filtering
-- document deletion
-- safer re-indexing
-- debugging retrieval results
-
-## Document ID and content hash
-
-The document loader computes a SHA-256 hash of the PDF file.
-
-This allows the system to identify a specific version of a document.
-
-The `document_id` is built from:
-
-```text
-clean filename + short content hash
-```
-
-Example:
-
-```text
-my_report_a1b2c3d4e5f6
-```
-
-## Safer re-indexing
-
-Before indexing a PDF, the indexing pipeline deletes existing chunks with the same source filename.
-
-This prevents stale chunks from remaining in the vector store when a document is updated.
-
-## Retrieval modes
-
-The project supports two retrieval modes.
-
-### Single-query retrieval
-
-Default mode.
-
-```text
-question -> embedding -> vector search
-```
-
-This is cheaper and suitable for most questions.
-
-### Multi-query retrieval
-
-Optional mode.
-
-```text
-question -> alternative queries -> multiple searches -> deduplication -> final chunks
-```
-
-This can improve recall for vague or ambiguous questions, but it increases API usage.
-
-## Conversation memory
-
-The assistant stores short session-level conversation history.
-
-Memory is used to understand follow-up questions, but it is not treated as a factual source.
-
-The factual source remains the retrieved document context.
-
-## Interfaces
-
-The project provides two interfaces:
-
-### CLI
-
-Implemented in:
-
-```text
-run.py
-```
-
-Supports:
-
-- indexing
-- asking questions
-- interactive chat
-- listing documents
-- deleting documents
-- source filtering
-- multi-query retrieval
-- retrieved context debugging
-
-### Streamlit UI
-
-Implemented in:
-
-```text
-app/ui/streamlit_app.py
-```
-
-Supports:
-
-- PDF upload
-- indexing
-- document management
-- chat interface
-- memory
-- source display
-- retrieval details
-- retrieved context inspection
-
-## Design principles
-
-The project follows these principles:
-
-- separate indexing from querying
-- keep metadata from the beginning
-- avoid duplicated versioned files
-- keep UI separate from core RAG logic
-- make retrieval inspectable
-- make tests free from external API calls
-- keep advanced features optional when they increase cost
+See [evaluation](evaluation.md) for what the tests and retrieval score cover.

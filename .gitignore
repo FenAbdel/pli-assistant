@@ -9,6 +9,7 @@ venv/
 data/raw/*
 data/processed/*
 data/vector_store/*
+data/topics/
 
 !data/raw/.gitkeep
 !data/processed/.gitkeep

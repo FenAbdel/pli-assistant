@@ -1,6 +1,7 @@
 from typing import Dict, List, Optional
 
 import chromadb
+from chromadb.api.models.Collection import Collection
 
 from app.config import COLLECTION_NAME, VECTOR_STORE_DIR
 
@@ -126,6 +127,7 @@ def delete_chunks_by_source(source: str) -> int:
 def upsert_chunks(
     chunks: List[Dict],
     embeddings: List[List[float]],
+    collection: Optional[Collection] = None,
 ) -> int:
     """
     Store chunks, metadata, and embeddings in Chroma.
@@ -149,7 +151,8 @@ def upsert_chunks(
     documents = [chunk["content"] for chunk in chunks]
     metadatas = [chunk["metadata"] for chunk in chunks]
 
-    collection = get_collection()
+    if collection is None:
+        collection = get_collection()
 
     collection.upsert(
         ids=ids,
@@ -173,13 +176,19 @@ def query_similar_chunks(
     query_embedding: List[float],
     top_k: int = 3,
     source_filter: Optional[str] = None,
+    collection: Optional[Collection] = None,
+    document_ids: Optional[List[str]] = None,
 ) -> List[Dict]:
     """
     Similarity search over the vector store.
 
-    If source_filter is provided, retrieval is restricted to one document.
+    Optional filters restrict retrieval to a source or a set of document IDs.
     """
-    collection = get_collection()
+    if document_ids == []:
+        return []
+
+    if collection is None:
+        collection = get_collection()
 
     query_arguments = {
         "query_embeddings": [query_embedding],
@@ -187,8 +196,13 @@ def query_similar_chunks(
         "include": ["documents", "metadatas", "distances"],
     }
 
+    filters = []
     if source_filter:
-        query_arguments["where"] = {"source": source_filter}
+        filters.append({"source": source_filter})
+    if document_ids is not None:
+        filters.append({"document_id": {"$in": document_ids}})
+    if filters:
+        query_arguments["where"] = filters[0] if len(filters) == 1 else {"$and": filters}
 
     results = collection.query(**query_arguments)
 

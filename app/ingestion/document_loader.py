@@ -6,6 +6,10 @@ from typing import Dict, List
 import pymupdf
 
 
+class UnreadablePDFError(ValueError):
+    """The uploaded file cannot provide text for indexing."""
+
+
 def compute_file_hash(file_path: Path) -> str:
     """
     Compute a SHA-256 hash for a file.
@@ -55,25 +59,38 @@ def load_pdf_pages(file_path: Path) -> List[Dict]:
         content_hash=content_hash,
     )
 
-    pages = []
-
     with pymupdf.open(file_path) as pdf:
-        for page_index, page in enumerate(pdf, start=1):
-            text = page.get_text("text").strip()
+        return _extract_pages(pdf, file_path.name, document_id, content_hash)
 
-            if not text:
-                continue
 
+def load_uploaded_pdf_pages(content: bytes, source: str, document_id: str) -> List[Dict]:
+    """Extract pages from an upload without saving the PDF to disk."""
+    content_hash = hashlib.sha256(content).hexdigest()
+    try:
+        with pymupdf.open(stream=content, filetype="pdf") as pdf:
+            if not pdf.is_pdf or pdf.needs_pass:
+                raise UnreadablePDFError("Upload an unlocked PDF.")
+            return _extract_pages(pdf, source, document_id, content_hash)
+    except pymupdf.FileDataError as error:
+        raise UnreadablePDFError("This file could not be opened as a PDF.") from error
+
+
+def _extract_pages(
+    pdf: pymupdf.Document, source: str, document_id: str, content_hash: str
+) -> List[Dict]:
+    pages = []
+    for page_index, page in enumerate(pdf, start=1):
+        text = page.get_text("text").strip()
+        if text:
             pages.append(
                 {
                     "content": text,
                     "metadata": {
                         "document_id": document_id,
-                        "source": file_path.name,
+                        "source": source,
                         "page": page_index,
                         "content_hash": content_hash,
                     },
                 }
             )
-
     return pages

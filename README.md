@@ -1,326 +1,64 @@
 # RAG Document Assistant
 
-A local document question-answering assistant based on Retrieval-Augmented Generation.
+Create a topic, add PDFs, and ask questions with page-level citations. Start a new chat whenever you want a separate conversation about the same documents.
 
-The application allows users to upload PDF documents, index them into a local vector store, ask questions about their content, and receive grounded answers with sources and citations.
+![Streamlit app showing the Website redesign topic, two saved PDFs, and an answer with page citations](docs/media/app-demo.jpg)
 
-## Project objective
+*The running app with a fictional project and a sample conversation.*
 
-The goal of this project is to build a professional first version of a document-based RAG assistant.
+## What you can do
 
-The assistant demonstrates:
+- **Organize PDFs by topic.** Upload several files at once. Each topic searches its own documents.
+- **Keep separate conversations.** Open, resume, or delete chats independently. Chat titles come from the first question.
+- **Check the answer against the PDF.** Source captions show the filename and page number under the answer.
+- **Pick up where you left off.** Topics, original PDFs, indexes, and chat history are saved locally. Opening a new chat or uploading the same file again within a topic reuses its index.
 
-- PDF document ingestion
-- Text extraction
-- Chunking with metadata
-- Embedding generation
-- Local vector storage with Chroma
-- Semantic retrieval
-- Answer generation with document-grounded context
-- Source and citation display
-- Conversation memory
-- Optional multi-query retrieval
-- Streamlit user interface
-- CLI interface
-- Basic retrieval evaluation
-- Unit tests for core logic
+## Run locally
 
-## Main features
+Use Python 3.11 for the setup below and have an OpenAI API key ready. From the project folder in PowerShell, create an environment and install the dependencies.
 
-### Document indexing
-
-- Upload or place PDF files in `data/raw/`
-- Extract text page by page
-- Split text into chunks
-- Preserve metadata:
-  - source filename
-  - page number
-  - document ID
-  - content hash
-  - chunk ID
-- Store embeddings in a persistent local Chroma vector store
-- Re-index safely by deleting old chunks from the same source before storing new ones
-
-### Question answering
-
-- Ask questions about indexed documents
-- Retrieve the most relevant chunks from the vector store
-- Generate grounded answers using retrieved document context
-- Display sources with document name, page, chunk ID, and distance score
-- Optionally inspect retrieved chunks for debugging
-
-### Conversation memory
-
-The assistant keeps short session-level memory so it can handle follow-up questions.
-
-Example:
-
-```text
-User: What are the main technical skills?
-User: Which ones are related to AI?
-```
-
-The memory is used to understand the follow-up question, while factual answers remain grounded in retrieved document chunks.
-
-### Optional multi-query retrieval
-
-The project supports optional multi-query retrieval.
-
-When enabled, the system generates alternative search queries to improve retrieval recall for vague or ambiguous questions.
-
-This feature is disabled by default to control API cost.
-
-## Architecture overview
-
-The project separates the RAG system into clear layers:
-
-```text
-PDF document
-   |
-   v
-Ingestion
-   |
-   v
-Chunking
-   |
-   v
-Embeddings
-   |
-   v
-Vector store
-   |
-   v
-Retriever
-   |
-   v
-Prompt builder
-   |
-   v
-Answer generator
-   |
-   v
-Answer with sources
-```
-
-The application has two main workflows:
-
-### Indexing workflow
-
-```text
-PDF -> text extraction -> chunks -> embeddings -> Chroma vector store
-```
-
-### Query workflow
-
-```text
-question -> retrieval -> prompt construction -> LLM generation -> answer + sources
-```
-
-## Project structure
-
-```text
-rag-document-assistant/
-|
-|-- app/
-|   |-- config.py
-|   |
-|   |-- ingestion/
-|   |   `-- document_loader.py
-|   |
-|   |-- indexing/
-|   |   |-- chunker.py
-|   |   |-- embeddings.py
-|   |   `-- vector_store.py
-|   |
-|   |-- retrieval/
-|   |   |-- query_expander.py
-|   |   `-- retriever.py
-|   |
-|   |-- generation/
-|   |   |-- answer_generator.py
-|   |   |-- citation_formatter.py
-|   |   `-- prompt_builder.py
-|   |
-|   |-- memory/
-|   |   `-- conversation_memory.py
-|   |
-|   |-- pipelines/
-|   |   |-- indexing_pipeline.py
-|   |   `-- rag_pipeline.py
-|   |
-|   `-- ui/
-|       `-- streamlit_app.py
-|
-|-- data/
-|   |-- raw/
-|   `-- vector_store/
-|
-|-- evaluation/
-|   |-- evaluation_questions.json
-|   `-- run_retrieval_eval.py
-|
-|-- tests/
-|
-|-- docs/
-|   |-- architecture.md
-|   |-- evaluation.md
-|   `-- portfolio.md
-|
-|-- .env.example
-|-- .gitignore
-|-- requirements.txt
-|-- README.md
-`-- run.py
-```
-
-## Technology stack
-
-- Python 3.9.9
-- PyMuPDF for PDF text extraction
-- LangChain text splitters for chunking
-- OpenAI embeddings for semantic representation
-- Chroma for local vector storage
-- OpenAI generation model for answer generation
-- Streamlit for the web interface
-- Pytest for unit tests
-
-## Installation
-
-Create and activate a virtual environment:
-
-```bash
+```powershell
 python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-On Windows:
+Set `OPENAI_API_KEY` in `.env`, then launch Streamlit.
 
-```bash
-.venv\Scripts\activate
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app/ui/streamlit_app.py --server.address 127.0.0.1
 ```
 
-Install dependencies:
+Open the local URL in the terminal output. Choose **New topic**, upload a text-based PDF, and ask a question once it appears under **Saved PDFs**.
 
-```bash
-pip install -r requirements.txt
+## How it works
+
+The app extracts text page by page with PyMuPDF, splits it into chunks, and indexes OpenAI embeddings in Chroma. For each question, it searches the current topic and sends selected passages and recent conversation context to OpenAI. SQLite stores the topics, document records, chats, and citations. Original PDFs, SQLite, and Chroma data live under `data/topics/`.
+
+This version is designed for one local user and PDFs with selectable text. OpenAI API usage applies to indexing and answering. Web chats use one retrieval query per turn. Creating a topic, opening a chat, and viewing saved history require no model calls.
+
+<details>
+<summary>Command-line workflow</summary>
+
+The CLI uses a separate persistent index. Put a PDF in `data/raw/`. The `index` command picks the first PDF it finds.
+
+```powershell
+.\.venv\Scripts\python.exe run.py index
+.\.venv\Scripts\python.exe run.py documents
+.\.venv\Scripts\python.exe run.py ask "What are the main findings?" --show-context
+.\.venv\Scripts\python.exe run.py chat
 ```
 
-Create a `.env` file from `.env.example`.
+Use `run.py --help` to see the available commands. For source filtering and optional multi-query retrieval, see `run.py ask --help`.
 
-Minimum required content:
+</details>
 
-```env
-OPENAI_API_KEY=your_openai_api_key_here
-```
+## Project notes
 
-## Usage from CLI
+| Read | What's inside |
+| --- | --- |
+| [Architecture](docs/architecture.md) | The indexing and answering paths, storage layout, and topic boundaries |
+| [Evaluation](docs/evaluation.md) | Offline tests, the live retrieval smoke test, and how to interpret it |
+| [Portfolio case study](docs/portfolio.md) | Engineering decisions, résumé copy, and a short demo outline |
 
-### Index a PDF
-
-Place a PDF file inside:
-
-```text
-data/raw/
-```
-
-Then run:
-
-```bash
-python run.py index
-```
-
-### List indexed documents
-
-```bash
-python run.py documents
-```
-
-### Ask a question
-
-```bash
-python run.py ask "What is this document about?"
-```
-
-### Ask with source filtering
-
-```bash
-python run.py ask "What are the main technical skills?" --source "document.pdf"
-```
-
-### Show retrieved context
-
-```bash
-python run.py ask "What are the main technical skills?" --show-context
-```
-
-### Start chat mode with memory
-
-```bash
-python run.py chat
-```
-
-### Enable optional multi-query retrieval
-
-```bash
-python run.py ask "What are the AI-related skills?" --multi-query
-```
-
-## Usage with Streamlit
-
-Run:
-
-```bash
-streamlit run app/ui/streamlit_app.py
-```
-
-The Streamlit interface supports:
-
-- PDF upload
-- document indexing
-- indexed document listing
-- document deletion
-- retrieval scope selection
-- chat-style question answering
-- conversation memory
-- optional multi-query retrieval
-- source display
-- retrieved context inspection
-
-## Testing
-
-Run unit tests:
-
-```bash
-pytest
-```
-
-The unit tests are designed to avoid OpenAI API calls.
-
-They test:
-
-- document ID generation
-- conversation memory
-- citation formatting
-- prompt construction
-- retriever result deduplication
-
-## Retrieval evaluation
-
-A small retrieval evaluation dataset is available in:
-
-```text
-evaluation/evaluation_questions.json
-```
-
-Run retrieval evaluation:
-
-```bash
-python -m evaluation.run_retrieval_eval
-```
-
-Run evaluation with multi-query retrieval:
-
-```bash
-python -m evaluation.run_retrieval_eval --multi-query
-```
-
-This evaluation may call the OpenAI API because it uses the real retrieval pipeline.
+Run the automated checks with `.\.venv\Scripts\python.exe -m pytest`. The suite uses simulated OpenAI calls.
