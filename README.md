@@ -31,13 +31,15 @@ Set `OPENAI_API_KEY` in `.env`, then launch Streamlit.
 .\.venv\Scripts\python.exe -m streamlit run app/ui/streamlit_app.py --server.address 127.0.0.1
 ```
 
-Open the local URL in the terminal output. Choose **New topic**, upload a text-based PDF, and ask a question once it appears under **Saved PDFs**.
+Open the local URL to see **Your topics**. Enter a name to create your first topic, or choose **New topic** to add another. Open a topic to see its chats and documents. Upload a text-based PDF and ask a question once it appears under **Saved PDFs**.
+
+Use **All topics** to return to the dashboard. The trash icon on each topic asks for confirmation. **Delete permanently** removes that topic’s chats, messages, PDFs, and search index.
 
 ## How it works
 
 The app extracts text page by page with PyMuPDF, splits it into chunks, and indexes OpenAI embeddings in Chroma. For each question, it searches the current topic and sends selected passages and recent conversation context to OpenAI. SQLite stores the topics, document records, chats, and citations. Original PDFs, SQLite, and Chroma data live under `data/topics/`.
 
-This version is designed for one local user and PDFs with selectable text. OpenAI API usage applies to indexing and answering. Web chats use one retrieval query per turn. Creating a topic, opening a chat, and viewing saved history require no model calls.
+This version is designed for one local user and PDFs with selectable text. OpenAI API usage applies to indexing and answering. For topics with up to 64 passages and 32,000 characters of indexed text, web chats send all passages to OpenAI in document order. This improves coverage for lists and comparisons but can increase input costs. Larger topics use similarity search to select the closest passages. Creating a topic, opening a chat, and viewing saved history require no model calls.
 
 <details>
 <summary>Command-line workflow</summary>

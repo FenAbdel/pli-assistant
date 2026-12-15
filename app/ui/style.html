@@ -1,0 +1,97 @@
+<style>
+.stMainBlockContainer {
+    max-width: 1180px;
+    padding-top: 3.5rem;
+}
+h1 { letter-spacing: -.04em; overflow-wrap: anywhere; }
+.stButton button { border-radius: .75rem; }
+[class*="st-key-topic-card-"] {
+    background: #fffefa;
+    border-radius: 1rem;
+    padding: .35rem;
+}
+[class*="st-key-topic-card-"]:hover {
+    box-shadow: 0 4px 18px #22473710;
+}
+[class*="st-key-topic-card-"] h2 { padding: 0; }
+[class*="st-key-topic-card-"] button,
+[class*="st-key-select-"] button, .st-key-dashboard button {
+    background: transparent;
+    border: 0;
+    justify-content: flex-start;
+    text-align: left;
+}
+[class*="st-key-open-"] button { padding: 0; }
+[class*="st-key-open-"] button p {
+    font-weight: 600;
+    font-size: 1.2rem;
+    overflow-wrap: anywhere;
+}
+[class*="st-key-topic-card-"] [class*="st-key-delete-"] button { color: #777e79; }
+[class*="st-key-topic-card-"] [class*="st-key-delete-"] button:hover {
+    background: #fceae6;
+    color: #a73222;
+}
+.st-key-confirm-topic button { background: #ad3628; border-color: #ad3628; }
+[class*="st-key-select-"] button[kind="primary"],
+[class*="st-key-select-"] button:hover {
+    background: #e3f2eb;
+    color: #10584a;
+}
+/* Keep the conversation and the pinned composer on the same reading line. */
+.stMainBlockContainer:has(.st-key-topic-header),
+[data-testid="stBottomBlockContainer"] {
+    max-width: 58rem;
+    padding-inline: clamp(1rem, 4vw, 3rem);
+}
+.st-key-topic-header {
+    border-bottom: 1px solid #deded5;
+    padding-bottom: 1rem;
+    margin-bottom: 1rem;
+}
+.st-key-topic-header h1 { font-size: 1.65rem; padding: 0; }
+.st-key-topic-header [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; }
+.st-key-topic-header [data-testid="stColumn"]:first-child { min-width: 0; flex: 1; }
+.st-key-topic-header [data-testid="stColumn"]:last-child { min-width: 7rem; flex: 0; }
+.st-key-delete-chat button {
+    color: #675e58;
+    background: transparent;
+    border: 0;
+}
+.st-key-delete-chat button:hover { color: #ad3628; background: #fae8e3; }
+.st-key-welcome { text-align: center; padding-top: 15vh; }
+.st-key-welcome p { color: #626963; }
+[data-testid="stSidebar"] { background: #f3efe6; }
+[data-testid="stSidebar"] hr { margin-block: .5rem; }
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+    font-weight: 600;
+    letter-spacing: .06em;
+    font-size: .78rem;
+}
+[data-testid="stSidebar"] details p { font-size: .86rem; overflow-wrap: anywhere; }
+[data-testid="stSidebar"] details [data-testid="stVerticalBlock"] { gap: .25rem; }
+[data-testid="stSidebar"] details [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; }
+[data-testid="stSidebar"] details [data-testid="stColumn"]:first-child { min-width: 0; flex: 1; }
+[data-testid="stSidebar"] details [data-testid="stColumn"]:last-child { min-width: 4.5rem; flex: 0; }
+[data-testid="stSidebar"] details button { padding: .25rem; border: 0; background: transparent; }
+[data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) {
+    margin-left: auto;
+    width: fit-content;
+    max-width: 85%;
+    background: #e1efe8;
+    border-radius: 1.25rem 1.25rem .25rem 1.25rem;
+    padding: .75rem 1rem;
+}
+[data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) > :first-child { display: none; }
+[data-testid="stChatInput"] {
+    border-radius: 1.4rem;
+    border: 1px solid #dadbd1;
+    background: #fffefa;
+    box-shadow: 0 3px 14px #253c3010;
+    padding: .4rem;
+}
+[data-testid="stChatInput"] > div { max-width: 100%; }
+[data-testid="stChatInput"] [data-baseweb="textarea"] { border-color: transparent; }
+[data-testid="stChatInput"] textarea { background: #fffefa; }
+[data-testid="stChatInput"]:focus-within { border-color: #146456; }
+</style>

@@ -51,8 +51,8 @@ class AnswerGenerator:
         if not retrieved_chunks:
             return {
                 "answer": (
-                    "The uploaded document does not provide enough "
-                    "information to answer this question."
+                    "I couldn’t retrieve any text from the selected documents. "
+                    "Please check that the PDFs are indexed and contain selectable text."
                 ),
                 "sources": [],
                 "retrieved_chunks": [],

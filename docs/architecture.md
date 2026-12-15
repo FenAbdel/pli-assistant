@@ -10,8 +10,7 @@ flowchart TD
     Extract --> Chunk[Split into chunks]
     Chunk --> Embed[Embed chunks]
     Embed --> Index[(Topic index in Chroma)]
-    Question[Ask in a chat] --> Query[Embed retrieval query]
-    Query --> Search[Search the topic's saved PDFs]
+    Question[Ask in a chat] --> Search[Read short topics in full or search larger topics by similarity]
     Index --> Search
     Search --> Prompt[Build prompt with selected passages]
     History[Recent messages from this chat] --> Prompt
@@ -29,7 +28,7 @@ flowchart TD
 ### Answering
 
 1. The pipeline builds a single retrieval query from the question and recent messages in the selected chat.
-2. Chroma returns the closest passages in the current topic. The prompt asks the model to base factual claims on those passages and reference their source labels.
+2. The web app reads up to 65 eligible passages from Chroma. If at most 64 passages total at most 32,000 characters, it uses them all in document, page and chunk order without embedding the question. Otherwise it embeds the query and requests the closest passages using the larger of 12 and `DEFAULT_TOP_K`. The prompt asks the model to combine evidence across passages and cite only the sources it used.
 3. The web app maps citation labels back to filenames and page numbers and shows repeated references to the same page once. It saves the conversation and source metadata so the answer can be reopened later.
 
 ## Storage

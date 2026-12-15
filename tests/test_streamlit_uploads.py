@@ -28,6 +28,10 @@ def make_pdf(text):
         return pdf.tobytes()
 
 
+def chat_titles(tab):
+    return [button.label for button in tab.button if (button.key or "").startswith("select-")]
+
+
 def test_saved_topics_share_documents_across_separate_chats(monkeypatch, tmp_path):
     embedded_texts = []
     answer_contexts = []
@@ -78,7 +82,7 @@ def test_saved_topics_share_documents_across_separate_chats(monkeypatch, tmp_pat
     first_tab.text_input[0].set_value("Research")
     first_tab.button(key="FormSubmitter:create-topic-Create topic").click().run()
     assert first_tab.chat_input[0].disabled
-    assert any(caption.value == "Saved PDFs (0)" for caption in first_tab.sidebar.get("caption"))
+    assert any(caption.value == "Saved PDFs (0)" for caption in first_tab.get("caption"))
 
     first = Upload("first", "basics.pdf", make_pdf("First tab document"))
     second = Upload("second", "details.pdf", make_pdf("More first tab details"))
@@ -90,7 +94,7 @@ def test_saved_topics_share_documents_across_separate_chats(monkeypatch, tmp_pat
     assert any(expander.label == "Saved PDFs (2)" for expander in first_tab.expander)
     assert any("could not be opened" in status.value for status in first_tab.text)
     first_tab.chat_input[0].set_value("Summarize these PDFs").run()
-    assert first_tab.selectbox[1].options == ["Summarize these PDFs"]
+    assert chat_titles(first_tab) == ["Summarize these PDFs"]
     assert len(answer_contexts) == 1
     assert {chunk["source"] for chunk in answer_contexts[-1]} == {
         "basics.pdf",
@@ -108,11 +112,13 @@ def test_saved_topics_share_documents_across_separate_chats(monkeypatch, tmp_pat
     uploads = []
     st.cache_resource.clear()
     second_tab = AppTest.from_file(str(app_path), default_timeout=20).run()
+    assert not second_tab.chat_input
+    next(button for button in second_tab.button if button.label == "Research").click().run()
     assert second_tab.chat_message[-1].markdown[0].value == "Here is the summary."
     assert len(list((tmp_path / "pdfs").glob("*/*.pdf"))) == 2
 
     next(button for button in second_tab.button if button.label == "New chat").click().run()
-    assert second_tab.selectbox[1].options == ["Summarize these PDFs", "Chat 2"]
+    assert chat_titles(second_tab) == ["Summarize these PDFs", "Chat 2"]
     assert not second_tab.chat_message
     uploads = [Upload("reupload", first.name, first.content)]
     second_tab.run()
@@ -121,9 +127,10 @@ def test_saved_topics_share_documents_across_separate_chats(monkeypatch, tmp_pat
     assert {chunk["source"] for chunk in answer_contexts[-1]} == {"basics.pdf", "details.pdf"}
     assert answer_histories[-1] == []
     assert second_tab.chat_message[0].markdown[0].value == "What is in this topic?"
-    assert second_tab.selectbox[1].options == ["Summarize these PDFs", "What is in this topic?"]
+    assert chat_titles(second_tab) == ["Summarize these PDFs", "What is in this topic?"]
 
     uploads = []
+    second_tab.button(key="dashboard").click().run()
     second_tab.text_input[0].set_value("Coursework")
     second_tab.button(key="FormSubmitter:create-topic-Create topic").click().run()
     assert second_tab.chat_input[0].disabled
@@ -135,10 +142,11 @@ def test_saved_topics_share_documents_across_separate_chats(monkeypatch, tmp_pat
     uploads = []
     store = TopicStore(tmp_path)
     research_id = store.list_topics()[0]["id"]
-    second_tab.selectbox[0].select(research_id).run()
+    second_tab.button(key="dashboard").click().run()
+    second_tab.button(key=f"open-{research_id}").click().run()
     assert second_tab.chat_message[0].markdown[0].value == "What is in this topic?"
     first_chat_id = store.list_chats(research_id)[0]["id"]
-    second_tab.selectbox[1].select(first_chat_id).run()
+    second_tab.button(key=f"select-{first_chat_id}").click().run()
     assert second_tab.chat_message[0].markdown[0].value == "Summarize these PDFs"
     next(button for button in second_tab.button if button.label == "Remove").click().run()
     second_tab.chat_input[0].set_value("What PDF is left?").run()
@@ -153,7 +161,7 @@ def test_saved_topics_share_documents_across_separate_chats(monkeypatch, tmp_pat
     second_tab.button(key="delete-chat").click().run()
     second_tab.button(key="confirm-chat-deletion").click().run()
     assert store.load_messages(first_chat_id) == []
-    assert second_tab.selectbox[1].options == ["What is in this topic?"]
+    assert chat_titles(second_tab) == ["What is in this topic?"]
     assert second_tab.chat_message[0].markdown[0].value == "What is in this topic?"
     assert [document["name"] for document in store.list_documents(research_id)] == ["details.pdf"]
 
@@ -166,3 +174,48 @@ def test_saved_topics_share_documents_across_separate_chats(monkeypatch, tmp_pat
     next(button for button in second_tab.button if button.label == "New chat").click().run()
     assert not second_tab.chat_input[0].disabled
     assert len(answer_contexts) == answer_count
+
+
+def test_dashboard_delete_topic(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "TOPIC_DATA_DIR", tmp_path)
+    store = TopicStore(tmp_path)
+    first, second = [store.create_topic(name) for name in ("Research", "Coursework")]
+
+    def index(content, name, document_id, collection):
+        collection.add(ids=[document_id], embeddings=[[1.0, 0.0]])
+
+    for topic_id in (first, second):
+        store.add_document(topic_id, "shared.pdf", b"identical", index)
+        store.save_turn(store.list_chats(topic_id)[0]["id"], "Question", "Answer", [])
+    chat_id = store.list_chats(first)[0]["id"]
+    app_path = Path(__file__).resolve().parents[1] / "app/ui/streamlit_app.py"
+    tab = AppTest.from_file(str(app_path), default_timeout=20).run()
+    assert tab.title[0].value == "Your topics"
+    assert tab.button(key=f"open-{first}").label == "Research"
+    tab.button(key=f"delete-{first}").click().run()
+    tab.button(key="cancel-topic").click().run()
+    assert len(store.list_topics()) == 2
+    tab.button(key=f"delete-{first}").click().run()
+    tab.button(key="confirm-topic").click().run()
+    assert not tab.exception
+    assert [row["id"] for row in store.list_topics()] == [second]
+    assert not store.list_documents(first)
+    assert not store.list_chats(first)
+    assert not store.load_messages(chat_id)
+    assert not (tmp_path / "pdfs" / first).exists()
+    assert [item.name for item in store._chroma.list_collections()] == [f"topic-{second}"]
+    assert store.collection(second).count() == 1
+    assert len(store.load_messages(store.list_chats(second)[0]["id"])) == 2
+    assert next((tmp_path / "pdfs" / second).glob("*.pdf")).read_bytes() == b"identical"
+
+    empty = store.create_topic("Empty")
+    tab.run()
+    tab.button(key=f"delete-{empty}").click().run()
+    tab.button(key="confirm-topic").click().run()
+    assert not tab.error
+    assert [row["id"] for row in store.list_topics()] == [second]
+    tab.query_params["topic"] = empty
+    tab.run()
+    assert tab.warning[0].value == "This topic is no longer available."
+    assert tab.title[0].value == "Your topics"
+    assert not tab.chat_input

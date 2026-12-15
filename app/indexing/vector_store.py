@@ -172,6 +172,44 @@ def get_vector_store_count() -> int:
     return collection.count()
 
 
+def _document_filter(source_filter, document_ids):
+    filters = []
+    if source_filter:
+        filters.append({"source": source_filter})
+    if document_ids is not None:
+        filters.append({"document_id": {"$in": document_ids}})
+    if len(filters) > 1:
+        return {"$and": filters}
+    return filters[0] if filters else None
+
+
+def small_topic_chunks(collection, document_ids, source_filter=None):
+    """Return all passages in reading order, or None when search is needed."""
+    if not document_ids:
+        return []
+    # One extra record distinguishes an exact fit from a truncated result.
+    result = collection.get(
+        where=_document_filter(source_filter, document_ids),
+        limit=65,
+        include=["documents", "metadatas"],
+    )
+    texts = result["documents"]
+    if len(texts) > 64 or sum(map(len, texts)) > 32_000:
+        return None
+
+    def reading_order(chunk):
+        metadata = chunk["metadata"]
+        # IDs end in _p<page>_c<number>. Lexical order puts c10 before c2.
+        number = metadata["chunk_id"].rsplit("_c", 1)[-1]
+        return metadata["document_id"], metadata["page"], int(number)
+
+    chunks = [
+        {"content": text, "metadata": metadata}
+        for text, metadata in zip(texts, result["metadatas"])
+    ]
+    return sorted(chunks, key=reading_order)
+
+
 def query_similar_chunks(
     query_embedding: List[float],
     top_k: int = 3,
@@ -196,13 +234,9 @@ def query_similar_chunks(
         "include": ["documents", "metadatas", "distances"],
     }
 
-    filters = []
-    if source_filter:
-        filters.append({"source": source_filter})
-    if document_ids is not None:
-        filters.append({"document_id": {"$in": document_ids}})
-    if filters:
-        query_arguments["where"] = filters[0] if len(filters) == 1 else {"$and": filters}
+    where = _document_filter(source_filter, document_ids)
+    if where:
+        query_arguments["where"] = where
 
     results = collection.query(**query_arguments)
 

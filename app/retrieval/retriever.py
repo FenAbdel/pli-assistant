@@ -1,8 +1,9 @@
+from functools import partial
 from typing import Callable, Dict, List, Optional
 
 from app.config import DEFAULT_TOP_K
 from app.indexing.embeddings import OpenAIEmbeddingService
-from app.indexing.vector_store import query_similar_chunks
+from app.indexing.vector_store import query_similar_chunks, small_topic_chunks
 
 
 class DocumentRetriever:
@@ -148,3 +149,26 @@ class DocumentRetriever:
             )
 
         return normalized_chunks
+
+
+class TopicRetriever(DocumentRetriever):
+    """Use complete context for short topics and similarity search for larger ones."""
+
+    def __init__(self, embedding_service, collection, document_ids):
+        self.collection = collection
+        self.document_ids = document_ids
+        super().__init__(
+            embedding_service=embedding_service,
+            top_k=max(DEFAULT_TOP_K, 12),
+            query_chunks=partial(
+                query_similar_chunks, collection=collection, document_ids=document_ids
+            ),
+        )
+
+    def retrieve(self, question, source_filter=None):
+        if not question.strip():
+            raise ValueError("Question cannot be empty.")
+        chunks = small_topic_chunks(self.collection, self.document_ids, source_filter)
+        if chunks is not None:
+            return self._normalize_results(chunks)
+        return super().retrieve(question, source_filter)

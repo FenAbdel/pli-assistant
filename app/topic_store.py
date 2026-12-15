@@ -4,11 +4,13 @@ from contextlib import contextmanager
 from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
+from shutil import rmtree
 from threading import Lock
 from uuid import uuid4
 
 import chromadb
 from chromadb.config import Settings
+from chromadb.errors import NotFoundError
 
 
 class TopicStore:
@@ -44,6 +46,7 @@ class TopicStore:
                     sources TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id);
+                CREATE INDEX IF NOT EXISTS chats_by_topic ON chats (topic_id);
                 """
             )
 
@@ -72,7 +75,39 @@ class TopicStore:
 
     def list_topics(self):
         with self._connect() as db:
-            return db.execute("SELECT id, name FROM topics ORDER BY rowid").fetchall()
+            return db.execute("""
+                SELECT id, name,
+                    (SELECT COUNT(*) FROM chats WHERE topic_id = topics.id) AS chat_count,
+                    (SELECT COUNT(*) FROM documents WHERE topic_id = topics.id) AS pdf_count
+                FROM topics ORDER BY rowid
+            """).fetchall()
+
+    def delete_topic(self, topic_id):
+        """Remove one topic and its local files, including any partially indexed uploads."""
+        if not isinstance(topic_id, str) or len(topic_id) != 32 or any(
+            char not in "0123456789abcdef" for char in topic_id
+        ):
+            raise ValueError("Invalid topic ID")
+        with self._document_lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM topics WHERE id = ?", (topic_id,)).fetchone():
+                return
+            db.execute(
+                "DELETE FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE topic_id = ?)",
+                (topic_id,),
+            )
+            for table in ("chats", "documents"):
+                db.execute(f"DELETE FROM {table} WHERE topic_id = ?", (topic_id,))
+            db.execute("DELETE FROM topics WHERE id = ?", (topic_id,))
+
+            if (self.directory / "index").exists():
+                try:
+                    self._chroma.delete_collection(name=f"topic-{topic_id}")
+                except NotFoundError:
+                    pass
+            folder = self.directory / "pdfs" / topic_id
+            if folder.exists():
+                rmtree(folder)
 
     def create_topic(self, name):
         topic_id = uuid4().hex
@@ -133,6 +168,8 @@ class TopicStore:
         """Index and save a new PDF. Identical bytes within a topic reuse its index."""
         document_id = sha256(content).hexdigest()
         with self._document_lock, self._connect() as db:
+            if not db.execute("SELECT 1 FROM topics WHERE id = ?", (topic_id,)).fetchone():
+                raise ValueError("Topic no longer exists")
             if db.execute(
                 "SELECT 1 FROM documents WHERE topic_id = ? AND id = ?",
                 (topic_id, document_id),
