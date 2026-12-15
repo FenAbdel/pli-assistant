@@ -117,7 +117,6 @@ Use `run.py --help` to see the available commands. For source filtering and opti
 | --- | --- |
 | [Architecture](docs/architecture.md) | The indexing and answering paths, storage layout, and topic boundaries |
 | [Evaluation](docs/evaluation.md) | Offline tests, the live retrieval smoke test, and how to interpret it |
-| [Portfolio case study](docs/portfolio.md) | Engineering decisions, résumé copy, and a short demo outline |
 
 ## Run the tests
 
